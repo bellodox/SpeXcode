@@ -83,3 +83,6 @@ roo-cli-*.tar.gz*
 
 # Local task requirements
 *.*~
+
+# Local SpeXcode agent configuration
+.spexcode/
