@@ -4,7 +4,7 @@ import * as vscode from "vscode"
 
 import delay from "delay"
 
-import { CommandExecutionStatus, DEFAULT_TERMINAL_OUTPUT_CHARACTER_LIMIT } from "@roo-code/types"
+import { CommandExecutionStatus, DEFAULT_TERMINAL_OUTPUT_CHARACTER_LIMIT, RooCodeEventName } from "@roo-code/types" // kilocode_change
 import { TelemetryService } from "@roo-code/telemetry"
 
 import { Task } from "../task/Task"
@@ -19,7 +19,10 @@ import { Package } from "../../shared/package"
 import { t } from "../../i18n"
 import { BaseTool, ToolCallbacks } from "./BaseTool"
 
-class ShellIntegrationError extends Error {}
+// kilocode_change start
+// Bound the workflow wait, not the command lifetime. Long commands remain available in the background.
+const DEFAULT_COMMAND_WAIT_MS = 120_000
+// kilocode_change end
 
 interface ExecuteCommandParams {
 	command: string
@@ -77,12 +80,12 @@ export class ExecuteCommandTool extends BaseTool<"execute_command"> {
 
 			// Get command execution timeout from VSCode configuration (in seconds)
 			const commandExecutionTimeoutSeconds = vscode.workspace
-				.getConfiguration(Package.name)
+				.getConfiguration(Package.configurationSection) // kilocode_change
 				.get<number>("commandExecutionTimeout", 0)
 
 			// Get command timeout allowlist from VSCode configuration
 			const commandTimeoutAllowlist = vscode.workspace
-				.getConfiguration(Package.name)
+				.getConfiguration(Package.configurationSection) // kilocode_change
 				.get<string[]>("commandTimeoutAllowlist", [])
 
 			// Check if command matches any prefix in the allowlist
@@ -103,37 +106,15 @@ export class ExecuteCommandTool extends BaseTool<"execute_command"> {
 				commandExecutionTimeout,
 			}
 
-			try {
-				const [rejected, result] = await executeCommandInTerminal(task, options)
-
-				if (rejected) {
-					task.didRejectTool = true
-				}
-
-				pushToolResult(result)
-			} catch (error: unknown) {
-				const status: CommandExecutionStatus = { executionId, status: "fallback" }
-				provider?.postMessageToWebview({ type: "commandExecutionStatus", text: JSON.stringify(status) })
-				await task.say("shell_integration_warning")
-
-				// Invalidate pending ask from first execution to prevent race condition
-				task.supersedePendingAsk()
-
-				if (error instanceof ShellIntegrationError) {
-					const [rejected, result] = await executeCommandInTerminal(task, {
-						...options,
-						terminalShellIntegrationDisabled: true,
-					})
-
-					if (rejected) {
-						task.didRejectTool = true
-					}
-
-					pushToolResult(result)
-				} else {
-					pushToolResult(`Command failed to execute in terminal due to a shell integration error.`)
-				}
+			// kilocode_change start
+			// A shell integration failure does not prove that the command was never submitted.
+			// Never automatically replay a possibly executed command through another provider.
+			const [rejected, result] = await executeCommandInTerminal(task, options)
+			if (rejected) {
+				task.didRejectTool = true
 			}
+			pushToolResult(result)
+			// kilocode_change end
 
 			return
 		} catch (error) {
@@ -205,6 +186,7 @@ export async function executeCommandInTerminal(
 	const callbacks: RooTerminalCallbacks = {
 		onLine: async (lines: string, process: RooTerminalProcess) => {
 			accumulatedOutput += lines
+			result = accumulatedOutput // kilocode_change: retain partial output when continuing
 			const compressedOutput = Terminal.compressTerminalOutput(
 				accumulatedOutput,
 				terminalOutputLineLimit,
@@ -226,13 +208,14 @@ export async function executeCommandInTerminal(
 
 				if (response === "messageResponse") {
 					message = { text, images }
-					process.continue()
 				}
+				process.continue() // kilocode_change: every Continue response releases the workflow wait
 			} catch (_error) {
 				// Silently handle ask errors (e.g., "Current ask promise was ignored")
 			}
 		},
-		onCompleted: (output: string | undefined) => {
+		onCompleted: (output: string | undefined, process: RooTerminalProcess) => {
+			// kilocode_change
 			result = Terminal.compressTerminalOutput(
 				output ?? "",
 				terminalOutputLineLimit,
@@ -241,6 +224,11 @@ export async function executeCommandInTerminal(
 
 			task.say("command_output", result)
 			completed = true
+			// kilocode_change start
+			if (task.terminalProcess === process) {
+				task.terminalProcess = undefined
+			}
+			// kilocode_change end
 		},
 		onShellExecutionStarted: (pid: number | undefined) => {
 			const status: CommandExecutionStatus = { executionId, status: "started", pid, command }
@@ -274,60 +262,67 @@ export async function executeCommandInTerminal(
 	const process = terminal.runCommand(command, callbacks)
 	task.terminalProcess = process
 
-	// Implement command execution timeout (skip if timeout is 0).
-	if (commandExecutionTimeout > 0) {
-		let timeoutId: NodeJS.Timeout | undefined
-		let isTimedOut = false
+	// kilocode_change start
+	let waitTimer: NodeJS.Timeout | undefined
+	let automaticallyContinued = false
+	let timedOut = false
+	const detach = () => {
+		runInBackground = true
+		process.continue()
+	}
+	task.once?.(RooCodeEventName.TaskAborted, detach)
 
-		const timeoutPromise = new Promise<void>((_, reject) => {
-			timeoutId = setTimeout(() => {
-				isTimedOut = true
-				task.terminalProcess?.abort()
-				reject(new Error(`Command execution timed out after ${commandExecutionTimeout}ms`))
-			}, commandExecutionTimeout)
-		})
+	// Zero/allowlisted means no kill timeout, not an unbounded workflow wait.
+	const waitLimit = new Promise<void>((resolve) => {
+		waitTimer = setTimeout(
+			() => {
+				if (commandExecutionTimeout > 0) {
+					timedOut = true
+					resolve()
+					process.abort()
+				} else {
+					automaticallyContinued = true
+					detach()
+					resolve()
+				}
+			},
+			commandExecutionTimeout > 0 ? commandExecutionTimeout : DEFAULT_COMMAND_WAIT_MS,
+		)
+	})
 
-		try {
-			await Promise.race([process, timeoutPromise])
-		} catch (error) {
-			if (isTimedOut) {
-				const status: CommandExecutionStatus = { executionId, status: "timeout" }
-				provider?.postMessageToWebview({ type: "commandExecutionStatus", text: JSON.stringify(status) })
-				await task.say("error", t("common:errors:command_timeout", { seconds: commandExecutionTimeoutSeconds }))
-				task.didToolFailInCurrentTurn = true
-				task.terminalProcess = undefined
-
-				return [
-					false,
-					`The command was terminated after exceeding a user-configured ${commandExecutionTimeoutSeconds}s timeout. Do not try to re-run the command.`,
-				]
-			}
-			throw error
-		} finally {
-			if (timeoutId) {
-				clearTimeout(timeoutId)
-			}
-
-			// Don't clear if running in background - user may still want to kill it
-			if (!runInBackground) {
-				task.terminalProcess = undefined
-			}
+	try {
+		await Promise.race([process, waitLimit])
+	} finally {
+		clearTimeout(waitTimer)
+		task.off?.(RooCodeEventName.TaskAborted, detach)
+		runInBackground = !completed && !exitDetails
+		if (!runInBackground && task.terminalProcess === process) {
+			task.terminalProcess = undefined
 		}
-	} else {
-		// No timeout - just wait for the process to complete.
-		try {
-			await process
-		} finally {
-			// Don't clear if running in background - user may still want to kill it
-			if (!runInBackground) {
-				task.terminalProcess = undefined
-			}
+		if (hasAskedForCommandOutput && !message) {
+			task.supersedePendingAsk()
 		}
 	}
 
+	result = Terminal.compressTerminalOutput(result, terminalOutputLineLimit, terminalOutputCharacterLimit)
+	if (timedOut) {
+		const status: CommandExecutionStatus = { executionId, status: "timeout" }
+		provider?.postMessageToWebview({ type: "commandExecutionStatus", text: JSON.stringify(status) })
+		await task.say("error", t("common:errors:command_timeout", { seconds: commandExecutionTimeoutSeconds }))
+		task.didToolFailInCurrentTurn = true
+		return [
+			false,
+			`Command termination was requested after exceeding a user-configured ${commandExecutionTimeoutSeconds}s timeout. Exit status is not yet confirmed. Do not try to re-run the command.\nOutput so far:\n${result}`,
+		]
+	}
 	if (shellIntegrationError) {
-		throw new ShellIntegrationError(shellIntegrationError)
+		await task.say("shell_integration_warning")
+		return [
+			false,
+			`Shell integration could not track this command: ${shellIntegrationError}\nExecution status is unknown. Do not re-run the command without checking its effects.\nOutput so far:\n${result}`,
+		]
 	}
+	// kilocode_change end
 
 	// Wait for a short delay to ensure all messages are sent to the webview.
 	// This delay allows time for non-awaited promises to be created and
@@ -386,7 +381,13 @@ export async function executeCommandInTerminal(
 			[
 				`Command is still running in terminal ${workingDir ? ` from '${workingDir.toPosix()}'` : ""}.`,
 				result.length > 0 ? `Here's the output so far:\n${result}\n` : "\n",
-				"You will be updated on the terminal status and new output in the future.",
+				// kilocode_change start
+				automaticallyContinued
+					? "Automatically continued after 120s without terminating the command."
+					: "Continued without terminating the command.",
+				"Exit status is unknown. Do not re-run the command; inspect its status and effects first.",
+				"Further output remains available from the terminal.",
+				// kilocode_change end
 			].join("\n"),
 		]
 	}

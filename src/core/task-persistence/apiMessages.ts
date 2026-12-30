@@ -40,9 +40,11 @@ export type ApiMessage = Anthropic.MessageParam & {
 export async function readApiMessages({
 	taskId,
 	globalStoragePath,
+	requireHistory = false, // kilocode_change
 }: {
 	taskId: string
 	globalStoragePath: string
+	requireHistory?: boolean // kilocode_change: resume/export must not fabricate missing conversations
 }): Promise<ApiMessage[]> {
 	const taskDir = await getTaskDirectoryPath(globalStoragePath, taskId)
 	const filePath = path.join(taskDir, GlobalFileNames.apiConversationHistory)
@@ -51,6 +53,11 @@ export async function readApiMessages({
 		const fileContent = await fs.readFile(filePath, "utf8")
 		try {
 			const parsedData = JSON.parse(fileContent)
+			// kilocode_change start
+			if (!Array.isArray(parsedData)) {
+				throw new Error(`Invalid API conversation history for task ${taskId}: expected an array`)
+			}
+			// kilocode_change end
 			if (Array.isArray(parsedData) && parsedData.length === 0) {
 				console.error(
 					`[Roo-Debug] readApiMessages: Found API conversation history file, but it's empty (parsed as []). TaskId: ${taskId}, Path: ${filePath}`,
@@ -70,12 +77,17 @@ export async function readApiMessages({
 			const fileContent = await fs.readFile(oldPath, "utf8")
 			try {
 				const parsedData = JSON.parse(fileContent)
+				// kilocode_change start
+				if (!Array.isArray(parsedData)) {
+					throw new Error(`Invalid legacy API conversation history for task ${taskId}: expected an array`)
+				}
+				// kilocode_change end
 				if (Array.isArray(parsedData) && parsedData.length === 0) {
 					console.error(
 						`[Roo-Debug] readApiMessages: Found OLD API conversation history file (claude_messages.json), but it's empty (parsed as []). TaskId: ${taskId}, Path: ${oldPath}`,
 					)
 				}
-				await fs.unlink(oldPath)
+				// kilocode_change: retain the only durable copy until a normal save writes the current filename.
 				return parsedData
 			} catch (error) {
 				console.error(
@@ -91,6 +103,11 @@ export async function readApiMessages({
 	console.error(
 		`[Roo-Debug] readApiMessages: API conversation history file not found for taskId: ${taskId}. Expected at: ${filePath}`,
 	)
+	// kilocode_change start
+	if (requireHistory) {
+		throw new Error(`API conversation history not found for task ${taskId}`)
+	}
+	// kilocode_change end
 	return []
 }
 

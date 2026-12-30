@@ -76,6 +76,7 @@ async function testCmdCommand(
 	let startTime: bigint = BigInt(0)
 	let endTime: bigint = BigInt(0)
 	let timeRecorded = false
+	let timeoutId: NodeJS.Timeout | undefined
 
 	// Create a mock terminal with shell integration
 	const mockTerminal = {
@@ -118,11 +119,11 @@ async function testCmdCommand(
 		}
 
 		// Configure the mock terminal to return our stream
-		mockTerminal.shellIntegration.executeCommand.mockImplementation(() => {
-			return {
-				read: vi.fn().mockReturnValue(stream),
-			}
-		})
+		const execution = {
+			commandLine: { value: command },
+			read: vi.fn().mockReturnValue(stream),
+		}
+		mockTerminal.shellIntegration.executeCommand.mockReturnValue(execution)
 
 		// Set up event listeners to capture output
 		let capturedOutput = ""
@@ -150,16 +151,13 @@ async function testCmdCommand(
 		const eventHandlers = (vscode as any).__eventHandlers
 
 		// Execute the command first to set up the process
-		terminalProcess.run(command)
+		const running = terminalProcess.run(command)
 
 		// Trigger the start terminal shell execution event through VSCode mock
 		if (eventHandlers.startTerminalShellExecution) {
 			eventHandlers.startTerminalShellExecution({
 				terminal: mockTerminal,
-				execution: {
-					commandLine: { value: command },
-					read: () => stream,
-				},
+				execution,
 			})
 		}
 
@@ -185,6 +183,7 @@ async function testCmdCommand(
 		if (eventHandlers.endTerminalShellExecution) {
 			eventHandlers.endTerminalShellExecution({
 				terminal: mockTerminal,
+				execution,
 				exitCode: exitCode,
 			})
 		}
@@ -194,13 +193,13 @@ async function testCmdCommand(
 
 		// Set a timeout to avoid hanging tests
 		const timeoutPromise = new Promise<void>((_, reject) => {
-			setTimeout(() => {
+			timeoutId = setTimeout(() => {
 				reject(new Error("Test timed out after 1000ms"))
 			}, 1000)
 		})
 
 		// Wait for the command to complete or timeout
-		await Promise.race([completedPromise, timeoutPromise])
+		await Promise.race([Promise.all([completedPromise, running]), timeoutPromise])
 
 		// Calculate execution time in microseconds
 		if (!timeRecorded) {
@@ -216,6 +215,7 @@ async function testCmdCommand(
 		// Clean up
 		terminalProcess.removeAllListeners()
 		TerminalRegistry["terminals"] = []
+		clearTimeout(timeoutId)
 
 		// Ensure we don't have any lingering timeouts
 		// This is a safety measure in case the test exits before the timeout is cleared

@@ -176,11 +176,11 @@ async function testTerminalCommand(
 		const { stream, exitCode } = createRealCommandStream(command)
 
 		// Configure the mock terminal to return our stream
-		mockTerminal.shellIntegration.executeCommand.mockImplementation(() => {
-			return {
-				read: vi.fn().mockReturnValue(stream),
-			}
-		})
+		const execution = {
+			commandLine: { value: command },
+			read: vi.fn().mockReturnValue(stream),
+		}
+		mockTerminal.shellIntegration.executeCommand.mockReturnValue(execution)
 
 		// Set up event listeners to capture output
 		let capturedOutput = ""
@@ -211,16 +211,13 @@ async function testTerminalCommand(
 		const eventHandlers = (vscode as any).__eventHandlers
 
 		// Execute the command first to set up the process
-		terminalProcess.run(command)
+		const running = terminalProcess.run(command)
 
 		// Trigger the start terminal shell execution event through VSCode mock
 		if (eventHandlers.startTerminalShellExecution) {
 			eventHandlers.startTerminalShellExecution({
 				terminal: mockTerminal,
-				execution: {
-					commandLine: { value: command },
-					read: () => stream,
-				},
+				execution,
 			})
 		}
 
@@ -233,6 +230,7 @@ async function testTerminalCommand(
 		if (eventHandlers.endTerminalShellExecution) {
 			eventHandlers.endTerminalShellExecution({
 				terminal: mockTerminal,
+				execution,
 				exitCode: exitCode,
 			})
 		}
@@ -248,7 +246,7 @@ async function testTerminalCommand(
 		})
 
 		// Wait for the command to complete or timeout
-		await Promise.race([completedPromise, timeoutPromise])
+		await Promise.race([Promise.all([completedPromise, running]), timeoutPromise])
 		// Calculate execution time in microseconds
 		// If endTime wasn't set (unlikely but possible), set it now
 		if (!timeRecorded) {

@@ -103,7 +103,7 @@ import { getSystemPromptFilePath } from "../prompts/sections/custom-system-promp
 
 import { webviewMessageHandler } from "./webviewMessageHandler"
 import type { ClineMessage, TodoItem } from "@roo-code/types"
-import { readApiMessages, saveApiMessages, saveTaskMessages } from "../task-persistence"
+import { readApiMessages, saveApiMessages, saveTaskMessages, type ApiMessage } from "../task-persistence" // kilocode_change
 import { readTaskMessages } from "../task-persistence/taskMessages"
 import { getNonce } from "./getNonce"
 import { getUri } from "./getUri"
@@ -1893,6 +1893,20 @@ export class ClineProvider
 
 	// Task history
 
+	// kilocode_change start
+	public getTaskHistoryItem(id: string): HistoryItem | undefined {
+		return (this.getGlobalState("taskHistory") ?? []).find((item) => item.id === id)
+	}
+
+	private requireTaskHistoryItem(id: string): HistoryItem {
+		const historyItem = this.getTaskHistoryItem(id)
+		if (!historyItem) {
+			throw new Error(`Task with ID: ${id} not found in history.`)
+		}
+		return historyItem
+	}
+	// kilocode_change end
+
 	async getTaskWithId(
 		id: string,
 		kilo_withMessage = true, // kilocode_change session manager uses this method in the background
@@ -1901,10 +1915,9 @@ export class ClineProvider
 		taskDirPath: string
 		apiConversationHistoryFilePath: string
 		uiMessagesFilePath: string
-		apiConversationHistory: Anthropic.MessageParam[]
+		apiConversationHistory: ApiMessage[] // kilocode_change
 	}> {
-		const history = this.getGlobalState("taskHistory") ?? []
-		const historyItem = history.find((item) => item.id === id)
+		const historyItem = this.getTaskHistoryItem(id) // kilocode_change
 
 		if (historyItem) {
 			const { getTaskDirectoryPath } = await import("../../utils/storage")
@@ -1912,10 +1925,14 @@ export class ClineProvider
 			const taskDirPath = await getTaskDirectoryPath(globalStoragePath, id)
 			const apiConversationHistoryFilePath = path.join(taskDirPath, GlobalFileNames.apiConversationHistory)
 			const uiMessagesFilePath = path.join(taskDirPath, GlobalFileNames.uiMessages)
-			const fileExists = await fileExistsAtPath(apiConversationHistoryFilePath)
-
-			if (fileExists) {
-				const apiConversationHistory = JSON.parse(await fs.readFile(apiConversationHistoryFilePath, "utf8"))
+			// kilocode_change start
+			try {
+				const apiConversationHistory = await readApiMessages({
+					taskId: id,
+					globalStoragePath,
+					requireHistory: true,
+				})
+				// kilocode_change end
 
 				return {
 					historyItem,
@@ -1924,12 +1941,13 @@ export class ClineProvider
 					uiMessagesFilePath,
 					apiConversationHistory,
 				}
-			} else {
+			} catch (error) {
+				// kilocode_change start
 				if (kilo_withMessage) {
-					vscode.window.showErrorMessage(
-						`Task file not found for task ID: ${id} (file ${apiConversationHistoryFilePath})`,
-					) //kilocode_change show extra debugging information to debug task not found issues
+					vscode.window.showErrorMessage(`Unable to load saved task ${id}: ${(error as Error).message}`)
 				}
+				throw error
+				// kilocode_change end
 			}
 		} else {
 			if (kilo_withMessage) {
@@ -1953,12 +1971,10 @@ export class ClineProvider
 		historyItem: HistoryItem
 		aggregatedCosts: AggregatedCosts
 	}> {
-		const { historyItem } = await this.getTaskWithId(taskId)
-
-		const aggregatedCosts = await aggregateTaskCostsRecursive(taskId, async (id: string) => {
-			const result = await this.getTaskWithId(id)
-			return result.historyItem
-		})
+		// kilocode_change start
+		const historyItem = this.requireTaskHistoryItem(taskId)
+		const aggregatedCosts = await aggregateTaskCostsRecursive(taskId, async (id) => this.getTaskHistoryItem(id))
+		// kilocode_change end
 
 		return { historyItem, aggregatedCosts }
 	}
@@ -4001,7 +4017,7 @@ Here is the project's README to help you get started:\n\n${mcpDetails.readmeCont
 
 		// 5) Persist parent delegation metadata
 		try {
-			const { historyItem } = await this.getTaskWithId(parentTaskId)
+			const historyItem = this.requireTaskHistoryItem(parentTaskId) // kilocode_change: metadata only
 			const childIds = Array.from(new Set([...(historyItem.childIds ?? []), child.taskId]))
 			const updatedHistory: typeof historyItem = {
 				...historyItem,
@@ -4041,7 +4057,7 @@ Here is the project's README to help you get started:\n\n${mcpDetails.readmeCont
 		const globalStoragePath = this.contextProxy.globalStorageUri.fsPath
 
 		// 1) Load parent from history and current persisted messages
-		const { historyItem } = await this.getTaskWithId(parentTaskId)
+		const { historyItem, apiConversationHistory } = await this.getTaskWithId(parentTaskId) // kilocode_change
 
 		let parentClineMessages: ClineMessage[] = []
 		try {
@@ -4053,22 +4069,14 @@ Here is the project's README to help you get started:\n\n${mcpDetails.readmeCont
 			parentClineMessages = []
 		}
 
-		let parentApiMessages: any[] = []
-		try {
-			parentApiMessages = (await readApiMessages({
-				taskId: parentTaskId,
-				globalStoragePath,
-			})) as any[]
-		} catch {
-			parentApiMessages = []
-		}
+		const parentApiMessages = apiConversationHistory // kilocode_change: never replace unreadable history with []
 
 		// 2) Inject synthetic records: UI subtask_result and update API tool_result
 		const ts = Date.now()
 
 		// Defensive: ensure arrays
 		if (!Array.isArray(parentClineMessages)) parentClineMessages = []
-		if (!Array.isArray(parentApiMessages)) parentApiMessages = []
+		// kilocode_change: API history is validated by the strict loader above.
 
 		const subtaskUiMessage: ClineMessage = {
 			type: "say",
@@ -4155,7 +4163,7 @@ Here is the project's README to help you get started:\n\n${mcpDetails.readmeCont
 
 		// 3) Update child metadata to "completed" status
 		try {
-			const { historyItem: childHistory } = await this.getTaskWithId(childTaskId)
+			const childHistory = this.requireTaskHistoryItem(childTaskId) // kilocode_change: metadata only
 			await this.updateTaskHistory({
 				...childHistory,
 				status: "completed",

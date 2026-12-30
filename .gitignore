@@ -94,3 +94,11 @@ roo-cli-*.tar.gz*
 !/tests/openai-provider-models.spec.ts
 !/tests/openai-hook.spec.ts
 !/tests/openai.vitest.config.ts
+
+# Deliverable terminal and task-history regression tests
+!/tests/command-lifecycle.spec.ts
+!/tests/task-history.spec.ts
+!/tests/task-startup.spec.ts
+!/tests/terminal-events.spec.ts
+!/tests/execa-lifecycle.spec.ts
+!/tests/storage-configuration.spec.ts

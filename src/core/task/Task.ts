@@ -2054,12 +2054,32 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		// The todo list is already set in the constructor if initialTodos were provided
 		// No need to add any messages - the todoList property is already set
 
+		// kilocode_change start
+		const imageBlocks: Anthropic.ImageBlockParam[] = formatResponse.imageBlocks(images)
+		// Publish a resumable, real initial message before UI/history makes this task selectable.
+		// The request loop later saves its enriched version (rules/environment) from the same input.
+		try {
+			await saveApiMessages({
+				messages: [
+					{ role: "user", content: [{ type: "text", text: `<task>\n${task}\n</task>` }, ...imageBlocks] },
+				],
+				taskId: this.taskId,
+				globalStoragePath: this.globalStoragePath,
+			})
+		} catch (error) {
+			console.error("Failed to persist initial task conversation:", error)
+			vscode.window.showErrorMessage(
+				`Unable to start task: the initial conversation could not be saved. Check your storage path and permissions.`,
+			)
+			return
+		}
+		if (this.abort) return
 		await this.providerRef.deref()?.postStateToWebview()
 
 		await this.say("text", task, images)
+		if (this.abort) return
 		this.isInitialized = true
-
-		let imageBlocks: Anthropic.ImageBlockParam[] = formatResponse.imageBlocks(images)
+		// kilocode_change end
 
 		// Task starting
 
@@ -2790,6 +2810,7 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 			// kilocode_change end
 
 			const environmentDetails = await getEnvironmentDetails(this, currentIncludeFileDetails)
+			if (this.abort) throw new Error(`[Task#${this.taskId}] aborted before saving request history`) // kilocode_change
 
 			// Remove any existing environment_details blocks before adding fresh ones.
 			// This prevents duplicate environment details when resuming tasks with XML tool calls,

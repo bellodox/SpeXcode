@@ -54,7 +54,7 @@ export interface AttemptCompletionCallbacks extends ToolCallbacks {
  * Interface for provider methods needed by AttemptCompletionTool for delegation handling.
  */
 interface DelegationProvider {
-	getTaskWithId(id: string): Promise<{ historyItem: HistoryItem }>
+	getTaskHistoryItem(id: string): HistoryItem | undefined // kilocode_change: completion status needs only metadata
 	reopenParentFromDelegation(params: {
 		parentTaskId: string
 		childTaskId: string
@@ -141,7 +141,7 @@ export class AttemptCompletionTool extends BaseTool<"attempt_completion"> {
 				const provider = task.providerRef.deref() as DelegationProvider | undefined
 				if (provider) {
 					try {
-						const { historyItem } = await provider.getTaskWithId(task.taskId)
+						const historyItem = provider.getTaskHistoryItem(task.taskId) // kilocode_change
 						const status = historyItem?.status
 
 						if (status === "completed") {

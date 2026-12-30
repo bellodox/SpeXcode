@@ -119,7 +119,7 @@ describe("Command Execution Timeout Integration", () => {
 
 		// Should return timeout error
 		expect(result[0]).toBe(false) // Not rejected by user
-		expect(result[1]).toContain("terminated after exceeding")
+		expect(result[1]).toContain("termination was requested after exceeding")
 		expect(result[1]).toContain("0.1s") // Should show seconds in error message
 	}, 10000) // Increase test timeout to 10 seconds
 
@@ -161,7 +161,7 @@ describe("Command Execution Timeout Integration", () => {
 
 		// Should complete successfully without timeout
 		expect(result[0]).toBe(false) // Not rejected
-		expect(result[1]).not.toContain("terminated after exceeding")
+		expect(result[1]).not.toContain("termination was requested after exceeding")
 	})
 
 	it("should use default timeout when not specified (0 = no timeout)", async () => {
@@ -198,7 +198,7 @@ describe("Command Execution Timeout Integration", () => {
 
 		// Should complete successfully without timeout
 		expect(result[0]).toBe(false) // Not rejected
-		expect(result[1]).not.toContain("terminated after exceeding")
+		expect(result[1]).not.toContain("termination was requested after exceeding")
 	})
 
 	describe("Command Timeout Allowlist", () => {
@@ -284,7 +284,7 @@ describe("Command Execution Timeout Integration", () => {
 			// Should complete successfully without timeout because "npm" is in allowlist
 			expect(mockPushToolResult).toHaveBeenCalled()
 			const result = mockPushToolResult.mock.calls[0][0]
-			expect(result).not.toContain("terminated after exceeding")
+			expect(result).not.toContain("termination was requested after exceeding")
 		}, 3000)
 
 		it("should apply timeout for commands not in allowlist", async () => {
@@ -316,7 +316,7 @@ describe("Command Execution Timeout Integration", () => {
 			// Should timeout because "sleep" is not in allowlist
 			expect(mockPushToolResult).toHaveBeenCalled()
 			const result = mockPushToolResult.mock.calls[0][0]
-			expect(result).toContain("terminated after exceeding")
+			expect(result).toContain("termination was requested after exceeding")
 		}, 3000)
 
 		it("should handle empty allowlist", async () => {
@@ -348,7 +348,7 @@ describe("Command Execution Timeout Integration", () => {
 			// Should timeout because allowlist is empty
 			expect(mockPushToolResult).toHaveBeenCalled()
 			const result = mockPushToolResult.mock.calls[0][0]
-			expect(result).toContain("terminated after exceeding")
+			expect(result).toContain("termination was requested after exceeding")
 		}, 3000)
 
 		it("should match command prefixes correctly", async () => {
@@ -382,7 +382,7 @@ describe("Command Execution Timeout Integration", () => {
 
 			expect(mockPushToolResult).toHaveBeenCalled()
 			const result1 = mockPushToolResult.mock.calls[0][0]
-			expect(result1).not.toContain("terminated after exceeding")
+			expect(result1).not.toContain("termination was requested after exceeding")
 
 			// Reset mocks for second test
 			mockPushToolResult.mockClear()
@@ -401,7 +401,7 @@ describe("Command Execution Timeout Integration", () => {
 
 			expect(mockPushToolResult).toHaveBeenCalled()
 			const result2 = mockPushToolResult.mock.calls[0][0]
-			expect(result2).toContain("terminated after exceeding")
+			expect(result2).toContain("termination was requested after exceeding")
 		}, 5000)
 	})
 })

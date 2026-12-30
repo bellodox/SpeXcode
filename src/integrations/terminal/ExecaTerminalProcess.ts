@@ -26,6 +26,7 @@ export class ExecaTerminalProcess extends BaseTerminalProcess {
 	private pid?: number
 	private subprocess?: ReturnType<typeof execa>
 	private pidUpdatePromise?: Promise<void>
+	private pidUpdateTimer?: NodeJS.Timeout // kilocode_change
 
 	constructor(terminal: RooTerminal) {
 		super()
@@ -33,6 +34,11 @@ export class ExecaTerminalProcess extends BaseTerminalProcess {
 		this.terminalRef = new WeakRef(terminal)
 
 		this.once("completed", () => {
+			// kilocode_change start
+			clearTimeout(this.pidUpdateTimer)
+			this.pid = undefined
+			this.terminal.running = false
+			// kilocode_change end
 			this.terminal.busy = false
 		})
 	}
@@ -74,10 +80,10 @@ export class ExecaTerminalProcess extends BaseTerminalProcess {
 			if (this.pid) {
 				this.pidUpdatePromise = new Promise<void>((resolve) => {
 					// kilocode_change start
-					setTimeout(async () => {
+					this.pidUpdateTimer = setTimeout(async () => {
 						try {
 							const childPids = await getChildPids(this.pid!)
-							if (childPids.length > 0) {
+							if (this.subprocess && childPids.length > 0) {
 								// Update PID to the first child (the actual command)
 								this.pid = childPids[0]
 							}
@@ -118,39 +124,16 @@ export class ExecaTerminalProcess extends BaseTerminalProcess {
 				this.startHotTimer(line)
 			}
 
-			if (this.aborted) {
-				let timeoutId: NodeJS.Timeout | undefined
-
-				const kill = new Promise<void>((resolve) => {
-					console.log(`[ExecaTerminalProcess#run] SIGKILL -> ${this.pid}`)
-
-					timeoutId = setTimeout(() => {
-						try {
-							this.subprocess?.kill("SIGKILL")
-						} catch (e) {}
-
-						resolve()
-					}, 5_000)
-				})
-
-				try {
-					await Promise.race([this.subprocess, kill])
-				} catch (error) {
-					console.log(
-						`[ExecaTerminalProcess#run] subprocess termination error: ${error instanceof Error ? error.message : String(error)}`,
-					)
-				}
-
-				if (timeoutId) {
-					clearTimeout(timeoutId)
-				}
-			}
-
-			this.emit("shell_execution_complete", { exitCode: 0 })
+			// kilocode_change start
+			// Iteration normally verifies the exit. After cancellation, require the actual
+			// result instead of translating a kill request (or a retained pipe) into success.
+			const result = this.aborted ? await this.subprocess : undefined
+			this.emit("shell_execution_complete", { exitCode: this.aborted ? result?.exitCode : 0 })
+			// kilocode_change end
 		} catch (error) {
 			if (error instanceof ExecaError) {
 				console.error(`[ExecaTerminalProcess#run] shell execution error: ${error.message}`)
-				this.emit("shell_execution_complete", { exitCode: error.exitCode ?? 0, signalName: error.signal })
+				this.emit("shell_execution_complete", { exitCode: error.exitCode, signalName: error.signal }) // kilocode_change: unknown is not success
 			} else {
 				console.error(
 					`[ExecaTerminalProcess#run] shell execution error: ${error instanceof Error ? error.message : String(error)}`,
@@ -170,6 +153,7 @@ export class ExecaTerminalProcess extends BaseTerminalProcess {
 	}
 
 	public override continue() {
+		this.emitRemainingBufferIfListening() // kilocode_change
 		this.isListening = false
 		this.removeAllListeners("line")
 		this.emit("continue")
@@ -191,8 +175,8 @@ export class ExecaTerminalProcess extends BaseTerminalProcess {
 				}
 			}
 
-			// Kill the stored PID (which should be the actual command after our update)
-			if (this.pid) {
+			// Kill the stored PID only while this execution is still owned by us.
+			if (this.subprocess && this.pid) {
 				try {
 					process.kill(this.pid, "SIGKILL")
 				} catch (e) {
@@ -203,11 +187,13 @@ export class ExecaTerminalProcess extends BaseTerminalProcess {
 			}
 		}
 
-		// If PID update is in progress, wait for it before killing
+		// kilocode_change start
+		// Interrupt the known subprocess immediately; process discovery must not block cancellation.
+		performKill()
+		this.continue()
+		// kilocode_change end
 		if (this.pidUpdatePromise) {
 			this.pidUpdatePromise.then(performKill).catch(() => performKill())
-		} else {
-			performKill()
 		}
 
 		// Continue with the rest of the abort logic

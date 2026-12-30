@@ -8,6 +8,7 @@ import { Terminal } from "./Terminal"
 
 export class TerminalProcess extends BaseTerminalProcess {
 	private terminalRef: WeakRef<Terminal>
+	public execution?: vscode.TerminalShellExecution // kilocode_change: correlate VS Code lifecycle events
 
 	constructor(terminal: Terminal) {
 		super()
@@ -15,7 +16,20 @@ export class TerminalProcess extends BaseTerminalProcess {
 		this.terminalRef = new WeakRef(terminal)
 
 		this.once("completed", () => {
-			this.terminal.busy = false
+			// kilocode_change start
+			this.stopHotTimer()
+			this.execution = undefined
+			const terminal = this.terminal
+			// Completion follows stream drain; preserve detached output before allowing reuse.
+			if (terminal.process === this) {
+				if (this.hasUnretrievedOutput()) {
+					terminal.completedProcesses.unshift(this)
+				}
+				terminal.process = undefined
+				terminal.busy = false
+				terminal.running = false
+			}
+			// kilocode_change end
 		})
 
 		this.once("no_shell_integration", () => {
@@ -64,6 +78,7 @@ export class TerminalProcess extends BaseTerminalProcess {
 			return
 		}
 
+		let streamStarted = false // kilocode_change
 		// Create a promise that resolves when the stream becomes available
 		const streamAvailable = new Promise<AsyncIterable<string>>((resolve, reject) => {
 			const timeoutId = setTimeout(() => {
@@ -86,6 +101,7 @@ export class TerminalProcess extends BaseTerminalProcess {
 
 			// Clean up timeout if stream becomes available
 			this.once("stream_available", (stream: AsyncIterable<string>) => {
+				streamStarted = true // kilocode_change
 				clearTimeout(timeoutId)
 				resolve(stream)
 			})
@@ -93,7 +109,14 @@ export class TerminalProcess extends BaseTerminalProcess {
 
 		// Create promise that resolves when shell execution completes for this terminal
 		const shellExecutionComplete = new Promise<ExitCodeDetails>((resolve) => {
-			this.once("shell_execution_complete", (details: ExitCodeDetails) => resolve(details))
+			// kilocode_change start
+			this.once("shell_execution_complete", (details: ExitCodeDetails) => {
+				resolve(details)
+				if (!streamStarted) {
+					this.emit("stream_available", (async function* () {})())
+				}
+			})
+			// kilocode_change end
 		})
 
 		// Execute command
@@ -119,9 +142,9 @@ export class TerminalProcess extends BaseTerminalProcess {
 				commandToExecute += ` ; start-sleep -milliseconds ${Terminal.getCommandDelay()}`
 			}
 
-			terminal.shellIntegration.executeCommand(commandToExecute)
+			this.execution = terminal.shellIntegration.executeCommand(commandToExecute) // kilocode_change
 		} else {
-			terminal.shellIntegration.executeCommand(command)
+			this.execution = terminal.shellIntegration.executeCommand(command) // kilocode_change
 		}
 
 		this.isHot = true
@@ -161,42 +184,68 @@ export class TerminalProcess extends BaseTerminalProcess {
 		 * - OSC 633 ; E ; <commandline> [; <nonce>] ST - Explicitly set command line with optional nonce
 		 */
 
-		// Process stream data
-		for await (let data of stream) {
-			// Check for command output start marker
-			if (!commandOutputStarted) {
-				preOutput += data
-				const match = this.matchAfterVsceStartMarkers(data)
+		// kilocode_change start
+		// VS Code can report exit while its stream stays open. Allow final output to drain,
+		// but do not require EOF from a descendant-held pipe after an observed execution end.
+		let drainTimer: NodeJS.Timeout | undefined
+		let streamFinished = false
+		const drainFinished = shellExecutionComplete.then(
+			() =>
+				new Promise<IteratorResult<string>>((resolve) => {
+					if (streamFinished) {
+						resolve({ done: true, value: undefined })
+					} else {
+						drainTimer = setTimeout(() => resolve({ done: true, value: undefined }), 1_000)
+					}
+				}),
+		)
+		const iterator = stream[Symbol.asyncIterator]()
+		try {
+			while (true) {
+				const chunk = await Promise.race([iterator.next(), drainFinished])
+				if (chunk.done) break
+				let data = chunk.value
+				// kilocode_change end
+				// Check for command output start marker
+				if (!commandOutputStarted) {
+					preOutput += data
+					const match = this.matchAfterVsceStartMarkers(data)
 
-				if (match !== undefined) {
-					commandOutputStarted = true
-					data = match
-					this.fullOutput = "" // Reset fullOutput when command actually starts
-					this.emit("line", "") // Trigger UI to proceed
-				} else {
-					continue
+					if (match !== undefined) {
+						commandOutputStarted = true
+						data = match
+						this.fullOutput = "" // Reset fullOutput when command actually starts
+						this.emit("line", "") // Trigger UI to proceed
+					} else {
+						continue
+					}
 				}
+
+				// Command output started, accumulate data without filtering.
+				// notice to future programmers: do not add escape sequence
+				// filtering here: fullOutput cannot change in length (see getUnretrievedOutput),
+				// and chunks may not be complete so you cannot rely on detecting or removing escape sequences mid-stream.
+				this.fullOutput += data
+
+				// For non-immediately returning commands we want to show loading spinner
+				// right away but this wouldn't happen until it emits a line break, so
+				// as soon as we get any output we emit to let webview know to show spinner
+				const now = Date.now()
+
+				if (this.isListening && (now - this.lastEmitTime_ms > 100 || this.lastEmitTime_ms === 0)) {
+					this.emitRemainingBufferIfListening()
+					this.lastEmitTime_ms = now
+				}
+
+				this.startHotTimer(data)
 			}
 
-			// Command output started, accumulate data without filtering.
-			// notice to future programmers: do not add escape sequence
-			// filtering here: fullOutput cannot change in length (see getUnretrievedOutput),
-			// and chunks may not be complete so you cannot rely on detecting or removing escape sequences mid-stream.
-			this.fullOutput += data
-
-			// For non-immediately returning commands we want to show loading spinner
-			// right away but this wouldn't happen until it emits a line break, so
-			// as soon as we get any output we emit to let webview know to show spinner
-			const now = Date.now()
-
-			if (this.isListening && (now - this.lastEmitTime_ms > 100 || this.lastEmitTime_ms === 0)) {
-				this.emitRemainingBufferIfListening()
-				this.lastEmitTime_ms = now
-			}
-
-			this.startHotTimer(data)
+			// kilocode_change start
+		} finally {
+			streamFinished = true
+			clearTimeout(drainTimer)
 		}
-
+		// kilocode_change end
 		// Set streamClosed immediately after stream ends.
 		this.terminal.setActiveStream(undefined)
 
@@ -261,6 +310,14 @@ export class TerminalProcess extends BaseTerminalProcess {
 		// Listening state does not reflect process liveness.
 		const terminal = this.terminalRef.deref()
 		terminal?.terminal?.sendText("\x03")
+		// kilocode_change start
+		// A disposed terminal still needs to release the workflow without dereferencing it for output.
+		if (terminal) {
+			this.continue()
+		} else {
+			this.emit("continue")
+		}
+		// kilocode_change end
 	}
 
 	public override hasUnretrievedOutput(): boolean {

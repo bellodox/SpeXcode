@@ -9,6 +9,7 @@ import { publisher, name, version } from "../package.json"
 export const Package = {
 	publisher,
 	name: process.env.PKG_NAME || name,
+	configurationSection: "kilo-code", // kilocode_change: settings retain their compatibility namespace
 	version: process.env.PKG_VERSION || version,
 	outputChannel: process.env.PKG_OUTPUT_CHANNEL || "Kilo-Code",
 	sha: process.env.PKG_SHA,

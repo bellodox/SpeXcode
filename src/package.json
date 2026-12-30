@@ -546,6 +546,7 @@
 				"kilo-code.customStoragePath": {
 					"type": "string",
 					"default": "",
+					"scope": "machine",
 					"description": "%settings.customStoragePath.description%"
 				},
 				"kilo-code.enableCodeActions": {

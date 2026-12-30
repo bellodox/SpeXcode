@@ -36,11 +36,19 @@ export class TerminalRegistry {
 		// Register handler for terminal close events to clean up temporary
 		// directories.
 		const closeDisposable = vscode.window.onDidCloseTerminal((vsceTerminal) => {
-			const terminal = this.getTerminalByVSCETerminal(vsceTerminal)
-
+			// kilocode_change start
+			// exitStatus is already set here; do not filter the closed terminal out before settling its wait.
+			const terminal = this.terminals.find((t) => t instanceof Terminal && t.terminal === vsceTerminal)
 			if (terminal) {
+				const process = terminal.process
+				terminal.setActiveStream(undefined)
+				process?.emit("shell_execution_complete", { exitCode: undefined })
+				process?.continue()
+				terminal.busy = false
+				terminal.running = false
 				ShellIntegrationManager.zshCleanupTmpDir(terminal.id)
 			}
+			// kilocode_change end
 		})
 
 		this.disposables.push(closeDisposable)
@@ -48,8 +56,11 @@ export class TerminalRegistry {
 		try {
 			const startDisposable = vscode.window.onDidStartTerminalShellExecution?.(
 				async (e: vscode.TerminalShellExecutionStartEvent) => {
-					// Get a handle to the stream as early as possible:
+					// kilocode_change start
+					// VS Code dispatches shell events after executeCommand returns its execution handle.
+					await Promise.resolve()
 					const stream = e.execution.read()
+					// kilocode_change end
 					const terminal = this.getTerminalByVSCETerminal(e.terminal)
 
 					console.info("[onDidStartTerminalShellExecution]", {
@@ -57,7 +68,8 @@ export class TerminalRegistry {
 						terminalId: terminal?.id,
 					})
 
-					if (terminal) {
+					if (terminal?.process instanceof TerminalProcess && terminal.process.execution === e.execution) {
+						// kilocode_change
 						terminal.setActiveStream(stream)
 						terminal.busy = true // Mark terminal as busy when shell execution starts
 					} else {
@@ -75,6 +87,7 @@ export class TerminalRegistry {
 
 			const endDisposable = vscode.window.onDidEndTerminalShellExecution?.(
 				async (e: vscode.TerminalShellExecutionEndEvent) => {
+					await Promise.resolve() // kilocode_change: allow execution handle assignment
 					const terminal = this.getTerminalByVSCETerminal(e.terminal)
 					const process = terminal?.process
 					const exitDetails = TerminalProcess.interpretExitCode(e.exitCode)
@@ -94,28 +107,20 @@ export class TerminalRegistry {
 						return
 					}
 
-					if (!terminal.running) {
-						console.error(
-							"[TerminalRegistry] Shell execution end event received, but process is not running for terminal:",
-							{ terminalId: terminal?.id, command: process?.command, exitCode: e.exitCode },
-						)
-
-						terminal.busy = false
+					// kilocode_change start
+					// Ignore unrelated/late executions, but accept completion before the start event/stream.
+					if (!(process instanceof TerminalProcess) || process.execution !== e.execution) {
 						return
 					}
-
-					if (!process) {
-						console.error(
-							"[TerminalRegistry] Shell execution end event received on running terminal, but process is undefined:",
-							{ terminalId: terminal.id, exitCode: e.exitCode },
-						)
-
-						return
-					}
+					// kilocode_change end
 
 					// Signal completion to any waiting processes.
-					terminal.shellExecutionComplete(exitDetails)
-					terminal.busy = false // Mark terminal as not busy when shell execution ends
+					// kilocode_change start
+					terminal.running = false
+					process.execution = undefined // Retire identity so delayed start/end events cannot reactivate it.
+					process.emit("shell_execution_complete", exitDetails)
+					// Keep the terminal busy until output has drained and the process emits completed.
+					// kilocode_change end
 				},
 			)
 
