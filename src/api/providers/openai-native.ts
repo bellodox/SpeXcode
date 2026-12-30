@@ -125,9 +125,8 @@ export class OpenAiNativeHandler extends BaseProvider implements SingleCompletio
 		const cacheReadTokens =
 			usage.cache_read_input_tokens ?? usage.cache_read_tokens ?? usage.cached_tokens ?? cachedFromDetails ?? 0
 
-		// Resolve effective tier: prefer actual tier from response; otherwise requested tier
-		const effectiveTier =
-			this.lastServiceTier || (this.options.openAiNativeServiceTier as ServiceTier | undefined) || undefined
+		// kilocode_change: only fall back to a tier the model request would actually send.
+		const effectiveTier = this.lastServiceTier || this.getRequestedServiceTier(model.info)
 		const effectiveInfo = this.applyServiceTierPricing(model.info, effectiveTier)
 
 		// Pass total input tokens directly to calculateApiCostOpenAI
@@ -320,8 +319,7 @@ export class OpenAiNativeHandler extends BaseProvider implements SingleCompletio
 		}
 
 		// Validate requested tier against model support; if not supported, omit.
-		const requestedTier = (this.options.openAiNativeServiceTier as ServiceTier | undefined) || undefined
-		const allowedTierNames = new Set(model.info.tiers?.map((t) => t.name).filter(Boolean) || [])
+		const requestedTier = this.getRequestedServiceTier(model.info) // kilocode_change
 
 		// Decide whether to enable extended prompt cache retention for this request
 		const promptCacheRetention = this.getPromptCacheRetention(model)
@@ -354,10 +352,7 @@ export class OpenAiNativeHandler extends BaseProvider implements SingleCompletio
 			// Use the per-request reserved output computed by Roo (params.maxTokens from getModelParams).
 			...(model.maxTokens ? { max_output_tokens: model.maxTokens } : {}),
 			// Include tier when selected and supported by the model, or when explicitly "default"
-			...(requestedTier &&
-				(requestedTier === "default" || allowedTierNames.has(requestedTier)) && {
-					service_tier: requestedTier,
-				}),
+			...(requestedTier && { service_tier: requestedTier }), // kilocode_change
 			// Enable extended prompt cache retention for models that support it.
 			// This uses the OpenAI Responses API `prompt_cache_retention` parameter.
 			...(promptCacheRetention ? { prompt_cache_retention: promptCacheRetention } : {}),
@@ -1301,6 +1296,13 @@ export class OpenAiNativeHandler extends BaseProvider implements SingleCompletio
 	private getReasoningEffort(model: OpenAiNativeModel): ReasoningEffortExtended | undefined {
 		// Single source of truth: user setting overrides, else model default (from types).
 		const selected = (this.options.reasoningEffort as any) ?? (model.info.reasoningEffort as any)
+		// kilocode_change start
+		// Validate saved preferences without restricting legacy models that have no explicit list.
+		const supportedEfforts = model.info.supportsReasoningEffort
+		if (Array.isArray(supportedEfforts) ? !supportedEfforts.includes(selected) : selected === "none") {
+			return undefined
+		}
+		// kilocode_change end
 		return selected && selected !== "disable" ? (selected as any) : undefined
 	}
 
@@ -1320,6 +1322,16 @@ export class OpenAiNativeHandler extends BaseProvider implements SingleCompletio
 
 		return undefined
 	}
+
+	// kilocode_change start
+	/** Resolve the supported tier shared by request construction and fallback cost accounting. */
+	private getRequestedServiceTier(info: ModelInfo): ServiceTier | undefined {
+		const requestedTier = this.options.openAiNativeServiceTier
+		return requestedTier === "default" || info.tiers?.some((tier) => tier.name === requestedTier)
+			? requestedTier
+			: undefined
+	}
+	// kilocode_change end
 
 	/**
 	 * Returns a shallow-cloned ModelInfo with pricing overridden for the given tier, if available.
@@ -1420,9 +1432,9 @@ export class OpenAiNativeHandler extends BaseProvider implements SingleCompletio
 			}
 
 			// Include service tier if selected and supported
-			const requestedTier = (this.options.openAiNativeServiceTier as ServiceTier | undefined) || undefined
-			const allowedTierNames = new Set(model.info.tiers?.map((t) => t.name).filter(Boolean) || [])
-			if (requestedTier && (requestedTier === "default" || allowedTierNames.has(requestedTier))) {
+			const requestedTier = this.getRequestedServiceTier(model.info) // kilocode_change
+			if (requestedTier) {
+				// kilocode_change
 				requestBody.service_tier = requestedTier
 			}
 

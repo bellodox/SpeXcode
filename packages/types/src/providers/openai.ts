@@ -3,9 +3,73 @@ import type { ModelInfo } from "../model.js"
 // https://openai.com/api/pricing/
 export type OpenAiNativeModelId = keyof typeof openAiNativeModels
 
-export const openAiNativeDefaultModelId: OpenAiNativeModelId = "gpt-5.1-codex-max"
+// kilocode_change start
+export const openAiNativeDefaultModelId: OpenAiNativeModelId = "gpt-6.2-sol"
+
+// https://developers.openai.com/api/docs/models (verified 2026-12-30)
+const OPENAI_GPT_6_MODEL_INFO = {
+	maxTokens: 128_000,
+	contextWindow: 1_050_000,
+	supportsNativeTools: true,
+	defaultToolProtocol: "native",
+	includedTools: ["apply_patch"],
+	excludedTools: ["apply_diff", "write_to_file"],
+	supportsImages: true,
+	supportsPromptCache: true,
+	supportsReasoningEffort: ["low", "medium", "high", "xhigh"],
+	reasoningEffort: "medium",
+	// Do not send sampling parameters without explicit model support.
+	supportsTemperature: false,
+	longContextPricing: {
+		thresholdTokens: 272_000,
+		inputPriceMultiplier: 2,
+		cacheReadsPriceMultiplier: 2,
+		outputPriceMultiplier: 1.5,
+		appliesToServiceTiers: ["default"],
+	},
+} as const satisfies ModelInfo
+// kilocode_change end
 
 export const openAiNativeModels = {
+	// kilocode_change start
+	"gpt-6.3-astra": {
+		...OPENAI_GPT_6_MODEL_INFO,
+		inputPrice: 8,
+		cacheReadsPrice: 0.4,
+		outputPrice: 40,
+		description: "GPT-6.3 Astra: Frontier reasoning for complex coding, visual design, and research",
+	},
+	"gpt-6.2-sol": {
+		...OPENAI_GPT_6_MODEL_INFO,
+		inputPrice: 2,
+		cacheReadsPrice: 0.1,
+		outputPrice: 10,
+		description: "GPT-6.2 Sol: Balanced performance for everyday coding and agentic work",
+	},
+	"gpt-6.1-terra": {
+		...OPENAI_GPT_6_MODEL_INFO,
+		supportsReasoningEffort: ["none", "low", "medium", "high", "xhigh"],
+		inputPrice: 1,
+		cacheReadsPrice: 0.05,
+		outputPrice: 5,
+		description: "GPT-6.1 Terra: Fast visual reasoning, computer use, and writing",
+	},
+	"gpt-6-luna": {
+		...OPENAI_GPT_6_MODEL_INFO,
+		supportsReasoningEffort: ["none", "low", "medium", "high", "xhigh"],
+		inputPrice: 0.1,
+		cacheReadsPrice: 0.01,
+		outputPrice: 0.5,
+		description: "GPT-6 Luna: Efficient focused, high-volume tasks",
+	},
+	"gpt-6.2-astra": {
+		...OPENAI_GPT_6_MODEL_INFO,
+		inputPrice: 8,
+		cacheReadsPrice: 0.4,
+		outputPrice: 40,
+		description: "GPT-6.2 Astra: Earlier Astra model for complex coding and research",
+	},
+	// kilocode_change end
 	"gpt-5.1-codex-max": {
 		maxTokens: 128000,
 		contextWindow: 400000,

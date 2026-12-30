@@ -283,7 +283,7 @@ describe("OpenAiNativeHandler", () => {
 				openAiNativeApiKey: "test-api-key",
 			})
 			const modelInfo = handlerWithoutModel.getModel()
-			expect(modelInfo.id).toBe("gpt-5.1-codex-max") // Default model
+			expect(modelInfo.id).toBe("gpt-6.2-sol") // Default model
 			expect(modelInfo.info).toBeDefined()
 		})
 
@@ -705,7 +705,7 @@ describe("OpenAiNativeHandler", () => {
 
 			handler = new OpenAiNativeHandler({
 				...mockOptions,
-				apiModelId: "gpt-5.1",
+				apiModelId: "gpt-5", // kilocode_change: minimal is declared for GPT-5, not GPT-5.1.
 				reasoningEffort: "minimal" as any, // GPT-5 supports minimal
 			})
 
@@ -876,7 +876,7 @@ describe("OpenAiNativeHandler", () => {
 
 			handler = new OpenAiNativeHandler({
 				...mockOptions,
-				apiModelId: "gpt-5.1",
+				apiModelId: "gpt-5", // kilocode_change: minimal is declared for GPT-5, not GPT-5.1.
 				verbosity: "high",
 				reasoningEffort: "minimal" as any,
 			})
@@ -896,7 +896,7 @@ describe("OpenAiNativeHandler", () => {
 			)
 			const body3 = (mockFetch.mock.calls[0][1] as any).body as string
 			const parsedBody = JSON.parse(body3)
-			expect(parsedBody.model).toBe("gpt-5.1")
+			expect(parsedBody.model).toBe("gpt-5") // kilocode_change
 			expect(parsedBody.reasoning?.effort).toBe("minimal")
 			expect(parsedBody.reasoning?.summary).toBe("auto")
 			expect(parsedBody.text?.verbosity).toBe("high")

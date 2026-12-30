@@ -979,7 +979,14 @@ export class OpenAiCodexHandler extends BaseProvider /* kilocode_change: impleme
 
 	private getReasoningEffort(model: OpenAiCodexModel): ReasoningEffortExtended | undefined {
 		const selected = (this.options.reasoningEffort as any) ?? (model.info.reasoningEffort as any)
-		return selected && selected !== "disable" && selected !== "none" ? (selected as any) : undefined
+		// kilocode_change start
+		// Validate saved preferences without restricting legacy models that have no explicit list.
+		const supportedEfforts = model.info.supportsReasoningEffort
+		if (Array.isArray(supportedEfforts) ? !supportedEfforts.includes(selected) : selected === "none") {
+			return undefined
+		}
+		return selected && selected !== "disable" ? (selected as any) : undefined
+		// kilocode_change end
 	}
 
 	override getModel() {

@@ -16,7 +16,7 @@ import type { ModelInfo } from "../model.js"
 
 export type OpenAiCodexModelId = keyof typeof openAiCodexModels
 
-export const openAiCodexDefaultModelId: OpenAiCodexModelId = "gpt-6-sol"
+export const openAiCodexDefaultModelId: OpenAiCodexModelId = "gpt-6.2-sol"
 
 const OPENAI_CODEX_NATIVE_TOOLS = {
 	supportsNativeTools: true,
@@ -40,9 +40,35 @@ const OPENAI_CODEX_DEPRECATED_BANNER =
  */
 export const openAiCodexModels = {
 	// kilocode_change start
-	"gpt-6.1-sol": {
+	// https://developers.openai.com/codex/models (verified 2026-12-30)
+	"gpt-6.3-astra": {
 		maxTokens: 128000,
-		contextWindow: 1000000,
+		contextWindow: 872_000,
+		...OPENAI_CODEX_NATIVE_TOOLS,
+		supportsImages: true,
+		supportsPromptCache: true,
+		supportsReasoningEffort: ["low", "medium", "high", "xhigh"],
+		reasoningEffort: "low",
+		...OPENAI_CODEX_SUBSCRIPTION_PRICING,
+		supportsTemperature: false,
+		description: "GPT-6.3 Astra: Demanding coding and research; availability depends on account and rollout",
+	},
+	"gpt-6.2-astra": {
+		maxTokens: 128000,
+		contextWindow: 272_000,
+		...OPENAI_CODEX_NATIVE_TOOLS,
+		supportsImages: true,
+		supportsPromptCache: true,
+		supportsReasoningEffort: ["low", "medium", "high", "xhigh"],
+		reasoningEffort: "low",
+		...OPENAI_CODEX_SUBSCRIPTION_PRICING,
+		supportsTemperature: false,
+		description:
+			"GPT-6.2 Astra: Earlier Astra for complex coding and research; availability depends on account and rollout",
+	},
+	"gpt-6.2-sol": {
+		maxTokens: 128000,
+		contextWindow: 872_000,
 		...OPENAI_CODEX_NATIVE_TOOLS,
 		supportsImages: true,
 		supportsPromptCache: true,
@@ -50,7 +76,32 @@ export const openAiCodexModels = {
 		reasoningEffort: "medium",
 		...OPENAI_CODEX_SUBSCRIPTION_PRICING,
 		supportsTemperature: false,
-		description: "GPT-6.1 Sol: OpenAI's latest Codex model for complex coding and agentic workflows",
+		description: "GPT-6.2 Sol: Recommended for everyday coding; availability depends on account and rollout",
+	},
+	"gpt-6.1-terra": {
+		maxTokens: 128000,
+		// Conservative local budget; the Codex guide does not publish Terra's context limit.
+		contextWindow: 400_000,
+		...OPENAI_CODEX_NATIVE_TOOLS,
+		supportsImages: true,
+		supportsPromptCache: true,
+		supportsReasoningEffort: ["none", "low", "medium", "high", "xhigh"],
+		reasoningEffort: "medium",
+		...OPENAI_CODEX_SUBSCRIPTION_PRICING,
+		supportsTemperature: false,
+		description: "GPT-6.1 Terra: Fast visual and writing tasks; conservative context budget, account access varies",
+	},
+	"gpt-6.1-sol": {
+		maxTokens: 128000,
+		contextWindow: 500_000,
+		...OPENAI_CODEX_NATIVE_TOOLS,
+		supportsImages: true,
+		supportsPromptCache: true,
+		supportsReasoningEffort: ["low", "medium", "high", "xhigh"],
+		reasoningEffort: "medium",
+		...OPENAI_CODEX_SUBSCRIPTION_PRICING,
+		supportsTemperature: false,
+		description: "GPT-6.1 Sol: Earlier Sol model with a 500,000-token default context in Codex",
 	},
 	// kilocode_change end
 	"gpt-6-astra": {
@@ -79,15 +130,16 @@ export const openAiCodexModels = {
 	},
 	"gpt-6-luna": {
 		maxTokens: 128000,
+		// Retain the conservative local budget; the Codex guide does not publish Luna's context limit.
 		contextWindow: 400000,
 		...OPENAI_CODEX_NATIVE_TOOLS,
 		supportsImages: true,
 		supportsPromptCache: true,
-		supportsReasoningEffort: ["low", "medium", "high", "xhigh"],
-		reasoningEffort: "low",
+		supportsReasoningEffort: ["none", "low", "medium", "high", "xhigh"],
+		reasoningEffort: "high",
 		...OPENAI_CODEX_SUBSCRIPTION_PRICING,
 		supportsTemperature: false,
-		description: "GPT-6 Luna: OpenAI's efficient Codex model for focused, high-volume coding tasks",
+		description: "GPT-6 Luna: Focused, high-volume coding; conservative context budget, account access varies",
 	},
 	"gpt-5.6-sol": {
 		maxTokens: 128000,
@@ -99,7 +151,9 @@ export const openAiCodexModels = {
 		reasoningEffort: "medium",
 		...OPENAI_CODEX_SUBSCRIPTION_PRICING,
 		supportsTemperature: false,
-		description: "GPT-5.6 Sol: Strong Codex model for complex coding and agentic workflows",
+		deprecated: true,
+		banner: "GPT-5.6 Sol left the Codex picker for most users on 2026-12-02; affected threads switch from 2026-12-23. Prefer GPT-6.2 Sol. Account exceptions apply.",
+		description: "GPT-5.6 Sol: Earlier Codex model retained for saved selections",
 	},
 	"gpt-5.6-terra": {
 		maxTokens: 128000,
@@ -111,7 +165,9 @@ export const openAiCodexModels = {
 		reasoningEffort: "medium",
 		...OPENAI_CODEX_SUBSCRIPTION_PRICING,
 		supportsTemperature: false,
-		description: "GPT-5.6 Terra: Professional Codex model for complex coding workflows",
+		deprecated: true,
+		banner: "GPT-5.6 Terra left the Codex picker for most users on 2026-12-02; affected threads switch from 2026-12-23. Prefer GPT-6.1 Terra. Account exceptions apply.",
+		description: "GPT-5.6 Terra: Earlier Codex model retained for saved selections",
 	},
 	"gpt-5.6-luna": {
 		maxTokens: 128000,
@@ -136,7 +192,7 @@ export const openAiCodexModels = {
 		...OPENAI_CODEX_SUBSCRIPTION_PRICING,
 		supportsTemperature: false,
 		deprecated: true,
-		banner: "GPT-5.5 retires from ChatGPT-authenticated Codex on 2026-10-14. Prefer GPT-6 Sol where available.",
+		banner: "GPT-5.5 retired from ChatGPT-authenticated Codex on 2026-10-14. Prefer GPT-6.2 Sol where available. API-key access is unaffected.",
 		description: "GPT-5.5: Frontier model for agentic coding via ChatGPT subscription",
 	},
 	"gpt-5.1-codex-max": {

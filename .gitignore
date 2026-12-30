@@ -86,3 +86,11 @@ roo-cli-*.tar.gz*
 
 # Local SpeXcode agent configuration
 .spexcode/
+
+# Deliverable root OpenAI regression tests (exceptions to *test*)
+!/tests/
+/tests/*
+!/tests/openai-models.spec.ts
+!/tests/openai-provider-models.spec.ts
+!/tests/openai-hook.spec.ts
+!/tests/openai.vitest.config.ts

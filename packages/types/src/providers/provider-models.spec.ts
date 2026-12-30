@@ -3,9 +3,9 @@ import { openAiCodexDefaultModelId, openAiCodexModels } from "./openai-codex.js"
 
 describe("OpenAI Codex provider models", () => {
 	test("uses the latest recommended GPT-6 Codex model by default", () => {
-		expect(openAiCodexDefaultModelId).toBe("gpt-6-sol")
+		expect(openAiCodexDefaultModelId).toBe("gpt-6.2-sol")
 		expect(openAiCodexModels[openAiCodexDefaultModelId]).toMatchObject({
-			contextWindow: 1_000_000,
+			contextWindow: 872_000,
 			supportsNativeTools: true,
 			defaultToolProtocol: "native",
 			reasoningEffort: "medium",
@@ -13,7 +13,7 @@ describe("OpenAI Codex provider models", () => {
 	})
 
 	test("includes current GPT-6 Codex models with subscription pricing", () => {
-		for (const modelId of ["gpt-6.1-sol", "gpt-6-astra", "gpt-6-sol", "gpt-6-luna"] as const) {
+		for (const modelId of ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6-astra", "gpt-6-sol"] as const) {
 			expect(openAiCodexModels[modelId]).toMatchObject({
 				inputPrice: 0,
 				outputPrice: 0,
@@ -23,7 +23,7 @@ describe("OpenAI Codex provider models", () => {
 		}
 	})
 
-	test("includes GPT-5.6 Codex models that remain available during rollout", () => {
+	test("preserves GPT-5.6 Codex IDs and only marks announced retirements", () => {
 		for (const modelId of ["gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna"] as const) {
 			const modelInfo = openAiCodexModels[modelId]
 
@@ -35,7 +35,7 @@ describe("OpenAI Codex provider models", () => {
 				supportsTemperature: false,
 				supportsReasoningEffort: ["low", "medium", "high", "xhigh"],
 			})
-			expect("deprecated" in modelInfo).toBe(false)
+			expect("deprecated" in modelInfo).toBe(modelId !== "gpt-5.6-luna")
 		}
 	})
 
